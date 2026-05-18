@@ -1,0 +1,460 @@
+basePath: /
+definitions:
+  api.Fund:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      status:
+        $ref: '#/definitions/api.FundStatus'
+      target_size_usd:
+        type: number
+      vintage_year:
+        type: integer
+    type: object
+  api.FundStatus:
+    enum:
+    - Fundraising
+    - Investing
+    - Closed
+    type: string
+    x-enum-varnames:
+    - FundStatusFundraising
+    - FundStatusInvesting
+    - FundStatusClosed
+  api.Investment:
+    properties:
+      amount_usd:
+        type: number
+      fund_id:
+        type: string
+      id:
+        type: string
+      investment_date:
+        type: string
+      investor_id:
+        type: string
+    type: object
+  api.Investor:
+    properties:
+      created_at:
+        type: string
+      email:
+        type: string
+      id:
+        type: string
+      investor_type:
+        $ref: '#/definitions/api.InvestorType'
+      name:
+        type: string
+    type: object
+  api.InvestorType:
+    enum:
+    - Individual
+    - Institution
+    - Family Office
+    type: string
+    x-enum-varnames:
+    - InvestorTypeIndividual
+    - InvestorTypeInstitution
+    - InvestorTypeFamilyOffice
+  api.ProcessTransactionInput:
+    properties:
+      amount:
+        type: number
+      auto_calculate_fees:
+        type: boolean
+      bypass_validation:
+        type: boolean
+      fee_percentage:
+        type: number
+      fund_id:
+        type: string
+    type: object
+  api.RecalculateFeesInput:
+    properties:
+      apply_retroactively:
+        type: boolean
+      fund_id:
+        type: string
+      new_fee_percentage:
+        type: string
+    type: object
+  api.RecalculateFeesResponse:
+    properties:
+      total_additional_fees:
+        type: number
+      updated_transactions:
+        type: integer
+    type: object
+  api.ReverseTransactionInput:
+    properties:
+      reason:
+        type: string
+      refund_fees:
+        type: boolean
+    type: object
+  api.TotalValueResponse:
+    properties:
+      fund_id:
+        type: string
+      pending_value:
+        type: number
+      total_value:
+        type: number
+      transaction_count:
+        type: integer
+    type: object
+  api.Transaction:
+    properties:
+      amount:
+        type: string
+      calculated_fees:
+        type: number
+      created_at:
+        type: string
+      fee_percentage:
+        type: number
+      fund_id:
+        type: string
+      reversed_at:
+        type: string
+      status:
+        $ref: '#/definitions/api.TxStatus'
+      transaction_id:
+        type: string
+    type: object
+  api.TxStatus:
+    enum:
+    - completed
+    - pending
+    - reversed
+    type: string
+    x-enum-varnames:
+    - TxCompleted
+    - TxPending
+    - TxReversed
+info:
+  contact: {}
+  description: RESTful API for managing private market funds, investors, and their
+    investments.
+  title: Titanbay Private Markets API
+  version: 1.0.0
+paths:
+  /admin/recalculate-fees:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Recalculate fees payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/api.RecalculateFeesInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RecalculateFeesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Recalculate fees for a fund
+      tags:
+      - admin
+  /funds:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.Fund'
+            type: array
+      summary: List all funds
+      tags:
+      - funds
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Fund payload
+        in: body
+        name: fund
+        required: true
+        schema:
+          $ref: '#/definitions/api.Fund'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.Fund'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Create a fund
+      tags:
+      - funds
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Fund payload
+        in: body
+        name: fund
+        required: true
+        schema:
+          $ref: '#/definitions/api.Fund'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Fund'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Update a fund
+      tags:
+      - funds
+  /funds/{fund_id}/investments:
+    get:
+      parameters:
+      - description: Fund ID
+        in: path
+        name: fund_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.Investment'
+            type: array
+      summary: List investments for a fund
+      tags:
+      - investments
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Fund ID
+        in: path
+        name: fund_id
+        required: true
+        type: string
+      - description: Investment payload
+        in: body
+        name: investment
+        required: true
+        schema:
+          $ref: '#/definitions/api.Investment'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.Investment'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Create an investment for a fund
+      tags:
+      - investments
+  /funds/{fund_id}/total-value:
+    get:
+      description: Returns the value of transactions for a fund. With include_pending
+        omitted or false, total_value sums only completed transactions. With include_pending=true,
+        total_value sums completed plus pending transactions. pending_value always
+        reports the subtotal of pending transactions.
+      parameters:
+      - description: Fund ID
+        in: path
+        name: fund_id
+        required: true
+        type: string
+      - description: Include pending transactions
+        in: query
+        name: include_pending
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TotalValueResponse'
+      summary: Get fund total value
+      tags:
+      - funds
+  /funds/{id}:
+    get:
+      parameters:
+      - description: Fund ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Fund'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get a fund by ID
+      tags:
+      - funds
+  /investors:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.Investor'
+            type: array
+      summary: List all investors
+      tags:
+      - investors
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Investor payload
+        in: body
+        name: investor
+        required: true
+        schema:
+          $ref: '#/definitions/api.Investor'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.Investor'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Create an investor
+      tags:
+      - investors
+  /transactions:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.Transaction'
+            type: array
+      summary: List transactions
+      tags:
+      - transactions
+  /transactions/{transaction_id}/reverse:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Transaction ID
+        in: path
+        name: transaction_id
+        required: true
+        type: string
+      - description: Reversal payload
+        in: body
+        name: reversal
+        required: true
+        schema:
+          $ref: '#/definitions/api.ReverseTransactionInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.Transaction'
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Reverse a transaction
+      tags:
+      - transactions
+  /transactions/process:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Transaction payload
+        in: body
+        name: transaction
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProcessTransactionInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.Transaction'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Process a transaction
+      tags:
+      - transactions
+swagger: "2.0"
