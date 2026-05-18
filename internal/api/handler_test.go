@@ -129,6 +129,7 @@ func TestValidationFailuresReturn400(t *testing.T) {
 		{"missing investment fields", http.MethodPost, "/funds/" + validUUID + "/investments", `{"investor_id":"","amount_usd":"","investment_date":""}`},
 		{"missing transaction fields", http.MethodPost, "/transactions/process", `{"fund_id":"","amount":"","fee_percentage":"","auto_calculate_fees":true}`},
 		{"missing recalc fields", http.MethodPost, "/admin/recalculate-fees", `{"fund_id":"","new_fee_percentage":"","apply_retroactively":true}`},
+		{"trailing json", http.MethodPost, "/funds", `{"name":"Titanbay","vintage_year":2026,"target_size_usd":1000000,"status":"Fundraising"} garbage`},
 	}
 
 	for _, tc := range cases {
@@ -145,12 +146,27 @@ func TestValidationFailuresReturn400(t *testing.T) {
 }
 
 func TestInvalidUUIDPathReturns400(t *testing.T) {
-	h := NewHandler(fakeService{})
-	req := httptest.NewRequest(http.MethodGet, "/funds/not-a-uuid", nil)
-	rec := httptest.NewRecorder()
-	h.Routes().ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d", rec.Code)
+	cases := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{"fund", http.MethodGet, "/funds/not-a-uuid"},
+		{"fund investments", http.MethodPost, "/funds/not-a-uuid/investments"},
+		{"fund total value", http.MethodGet, "/funds/not-a-uuid/total-value"},
+		{"reverse transaction", http.MethodPut, "/transactions/not-a-uuid/reverse"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHandler(fakeService{})
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+			h.Routes().ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d", rec.Code)
+			}
+		})
 	}
 }
 
@@ -213,5 +229,52 @@ func TestNotFoundMappings(t *testing.T) {
 				t.Fatalf("expected %d, got %d", tc.want, rec.Code)
 			}
 		})
+	}
+}
+
+func TestInternalErrorsAreGeneric(t *testing.T) {
+	h := NewHandler(fakeService{listFundsErr: context.Canceled})
+	req := httptest.NewRequest(http.MethodGet, "/funds", nil)
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", rec.Code)
+	}
+	var out map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out["message"] != "internal server error" {
+		t.Fatalf("expected generic internal error message, got %q", out["message"])
+	}
+}
+
+func TestTransactionsReverseNonPutReturns404(t *testing.T) {
+	h := NewHandler(fakeService{})
+	req := httptest.NewRequest(http.MethodGet, "/transactions/"+validUUID+"/reverse", nil)
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", rec.Code)
+	}
+}
+
+func TestInvalidQueryBoolReturns400(t *testing.T) {
+	h := NewHandler(fakeService{})
+	req := httptest.NewRequest(http.MethodGet, "/funds/"+validUUID+"/total-value?include_pending=maybe", nil)
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+}
+
+func TestReverseTransactionRequiresReason(t *testing.T) {
+	h := NewHandler(fakeService{})
+	req := httptest.NewRequest(http.MethodPut, "/transactions/"+validUUID+"/reverse", strings.NewReader(`{"reason":"  ","refund_fees":true}`))
+	rec := httptest.NewRecorder()
+	h.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
 	}
 }

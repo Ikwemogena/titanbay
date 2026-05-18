@@ -7,14 +7,17 @@ import (
 )
 
 type fakeRepo struct {
-	listTransactionsByFund []Transaction
-	listTransactionsErr    error
-	updateFeesCalls        int
-	updateFeesCount        int
-	updateFeesErr          error
-	updateFeesID           string
-	updateFeesFee          string
-	updateFeesApply        bool
+	listTransactionsByFund    []Transaction
+	listTransactionsErr       error
+	updateFeesCalls           int
+	updateFeesCount           int
+	updateFeesErr             error
+	updateFeesID              string
+	updateFeesFee             string
+	updateFeesApply           bool
+	updateFeesCalledWithID    string
+	updateFeesCalledWithFee   string
+	updateFeesCalledWithApply bool
 }
 
 func (f *fakeRepo) ListFunds(context.Context) ([]Fund, error)         { return nil, nil }
@@ -41,11 +44,11 @@ func (f *fakeRepo) ProcessTransaction(context.Context, ProcessTransactionInput) 
 func (f *fakeRepo) ReverseTransaction(context.Context, string, ReverseTransactionInput) (Transaction, error) {
 	return Transaction{}, nil
 }
-func (f *fakeRepo) UpdateFees(context.Context, string, string, bool) (int, error) {
+func (f *fakeRepo) UpdateFees(_ context.Context, id, fee string, apply bool) (int, error) {
 	f.updateFeesCalls++
-	f.updateFeesID = "fund-1"
-	f.updateFeesFee = "3.00"
-	f.updateFeesApply = false
+	f.updateFeesCalledWithID = id
+	f.updateFeesCalledWithFee = fee
+	f.updateFeesCalledWithApply = apply
 	return f.updateFeesCount, f.updateFeesErr
 }
 
@@ -114,28 +117,68 @@ func TestServiceFundTotalValue(t *testing.T) {
 }
 
 func TestServiceRecalculateFees(t *testing.T) {
-	repo := &fakeRepo{
-		listTransactionsByFund: []Transaction{
-			{FundID: "fund-1", Amount: "100.00", FeePercentage: Decimal("2.00"), Status: TxCompleted},
-			{FundID: "fund-1", Amount: "50.00", FeePercentage: Decimal("1.00"), Status: TxPending},
-			{FundID: "fund-1", Amount: "25.00", FeePercentage: Decimal("1.00"), Status: TxReversed},
+	cases := []struct {
+		name        string
+		apply       bool
+		txs         []Transaction
+		wantDelta   Decimal
+		wantUpdated int
+	}{
+		{
+			name:  "pending only when apply is false",
+			apply: false,
+			txs: []Transaction{
+				{FundID: "fund-1", Amount: "100.00", FeePercentage: Decimal("2.00"), Status: TxCompleted},
+				{FundID: "fund-1", Amount: "50.00", FeePercentage: Decimal("1.00"), Status: TxPending},
+				{FundID: "fund-1", Amount: "25.00", FeePercentage: Decimal("1.00"), Status: TxReversed},
+			},
+			wantDelta:   Decimal("1.00"),
+			wantUpdated: 2,
 		},
-		updateFeesCount: 2,
+		{
+			name:  "completed and pending when apply is true",
+			apply: true,
+			txs: []Transaction{
+				{FundID: "fund-1", Amount: "100.00", FeePercentage: Decimal("2.00"), Status: TxCompleted},
+				{FundID: "fund-1", Amount: "50.00", FeePercentage: Decimal("1.00"), Status: TxPending},
+				{FundID: "fund-1", Amount: "25.00", FeePercentage: Decimal("1.00"), Status: TxReversed},
+			},
+			wantDelta:   Decimal("2.00"),
+			wantUpdated: 2,
+		},
 	}
-	svc := NewService(repo)
 
-	out, err := svc.RecalculateFees(context.Background(), "fund-1", "3.00", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.UpdatedTransactions != 2 {
-		t.Fatalf("expected 2 updated transactions, got %d", out.UpdatedTransactions)
-	}
-	if out.TotalAdditionalFees != Decimal("1.00") {
-		t.Fatalf("expected additional fees 1.00, got %s", out.TotalAdditionalFees)
-	}
-	if repo.updateFeesCalls != 1 {
-		t.Fatalf("expected update fees to be called once, got %d", repo.updateFeesCalls)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepo{
+				listTransactionsByFund: tc.txs,
+				updateFeesCount:        tc.wantUpdated,
+			}
+			svc := NewService(repo)
+
+			out, err := svc.RecalculateFees(context.Background(), "fund-1", "3.00", tc.apply)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.UpdatedTransactions != tc.wantUpdated {
+				t.Fatalf("expected %d updated transactions, got %d", tc.wantUpdated, out.UpdatedTransactions)
+			}
+			if out.TotalAdditionalFees != tc.wantDelta {
+				t.Fatalf("expected additional fees %s, got %s", tc.wantDelta, out.TotalAdditionalFees)
+			}
+			if repo.updateFeesCalls != 1 {
+				t.Fatalf("expected update fees to be called once, got %d", repo.updateFeesCalls)
+			}
+			if repo.updateFeesCalledWithID != "fund-1" {
+				t.Fatalf("expected update fees id fund-1, got %s", repo.updateFeesCalledWithID)
+			}
+			if repo.updateFeesCalledWithFee != "3.00" {
+				t.Fatalf("expected update fees fee 3.00, got %s", repo.updateFeesCalledWithFee)
+			}
+			if repo.updateFeesCalledWithApply != tc.apply {
+				t.Fatalf("expected update fees apply=%v, got %v", tc.apply, repo.updateFeesCalledWithApply)
+			}
+		})
 	}
 }
 

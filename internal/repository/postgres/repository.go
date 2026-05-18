@@ -83,6 +83,12 @@ func (r *Repository) CreateInvestor(ctx context.Context, in api.Investor) (api.I
 }
 
 func (r *Repository) ListFundInvestments(ctx context.Context, fundID string) ([]api.Investment, error) {
+	if err := r.db.QueryRowContext(ctx, `SELECT 1 FROM funds WHERE id=$1`, fundID).Scan(new(int)); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, api.ErrNotFound
+		}
+		return nil, err
+	}
 	rows, err := r.db.QueryContext(ctx, `SELECT id, investor_id, fund_id, amount_usd::text, investment_date FROM investments WHERE fund_id=$1 ORDER BY investment_date DESC`, fundID)
 	if err != nil {
 		return nil, err
@@ -100,10 +106,36 @@ func (r *Repository) ListFundInvestments(ctx context.Context, fundID string) ([]
 }
 
 func (r *Repository) CreateInvestment(ctx context.Context, fundID string, in api.Investment) (api.Investment, error) {
+	if err := r.ensureFundExists(ctx, fundID); err != nil {
+		return api.Investment{}, err
+	}
+	if err := r.ensureInvestorExists(ctx, in.InvestorID); err != nil {
+		return api.Investment{}, err
+	}
 	var out api.Investment
 	err := r.db.QueryRowContext(ctx, `INSERT INTO investments (investor_id, fund_id, amount_usd, investment_date) VALUES ($1,$2,$3,$4) RETURNING id, investor_id, fund_id, amount_usd::text, investment_date`,
 		in.InvestorID, fundID, in.AmountUSD.String(), in.InvestmentDate).Scan(&out.ID, &out.InvestorID, &out.FundID, &out.AmountUSD, &out.InvestmentDate)
 	return out, err
+}
+
+func (r *Repository) ensureFundExists(ctx context.Context, fundID string) error {
+	if err := r.db.QueryRowContext(ctx, `SELECT 1 FROM funds WHERE id=$1`, fundID).Scan(new(int)); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return api.ErrNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *Repository) ensureInvestorExists(ctx context.Context, investorID string) error {
+	if err := r.db.QueryRowContext(ctx, `SELECT 1 FROM investors WHERE id=$1`, investorID).Scan(new(int)); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return api.ErrNotFound
+		}
+		return err
+	}
+	return nil
 }
 
 func (r *Repository) ListTransactions(ctx context.Context) ([]api.Transaction, error) {
@@ -163,10 +195,16 @@ func (r *Repository) ProcessTransaction(ctx context.Context, in api.ProcessTrans
 	return out, err
 }
 
-func (r *Repository) ReverseTransaction(ctx context.Context, id string, _ api.ReverseTransactionInput) (api.Transaction, error) {
+func (r *Repository) ReverseTransaction(ctx context.Context, id string, in api.ReverseTransactionInput) (api.Transaction, error) {
 	var status string
+	var calculatedFees sql.NullString
 	var reversedAt sql.NullTime
-	err := r.db.QueryRowContext(ctx, `UPDATE transactions SET status='reversed', reversed_at=now() WHERE transaction_id=$1 AND status='completed' RETURNING status, reversed_at`, id).Scan(&status, &reversedAt)
+	query := `UPDATE transactions SET status='reversed', reversed_at=now()`
+	if in.RefundFees {
+		query += `, calculated_fees=0`
+	}
+	query += ` WHERE transaction_id=$1 AND status='completed' RETURNING status, reversed_at, calculated_fees::text`
+	err := r.db.QueryRowContext(ctx, query, id).Scan(&status, &reversedAt, &calculatedFees)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Transaction{}, api.ErrNotFound
 	}
@@ -174,6 +212,9 @@ func (r *Repository) ReverseTransaction(ctx context.Context, id string, _ api.Re
 		return api.Transaction{}, err
 	}
 	out := api.Transaction{TransactionID: id, Status: api.TxStatus(status)}
+	if calculatedFees.Valid {
+		out.CalculatedFees = api.Decimal(calculatedFees.String)
+	}
 	if reversedAt.Valid {
 		out.ReversedAt = &reversedAt.Time
 	}

@@ -16,7 +16,7 @@ A small Go backend for managing private market funds, investors, investments, an
 - `service` layer contains orchestration and business rules.
 - `repository` layer contains all SQL and persistence concerns.
 - The HTTP layer depends on an `APIService` interface so handlers are easy to test with fakes.
-- The service layer depends on a repository interface, so persistence can be swapped or tested independently.
+- The service layer depends on a repository interface, so persistence can be tested independently.
 - The structure is `handler -> service -> repository -> database`.
 
 ## Why this structure
@@ -159,7 +159,7 @@ This means `GET /funds`, `GET /investors`, `GET /funds/{fund_id}/investments`, a
 
 ## Total value calculation
 
-`GET /funds/{fund_id}/total-value` returns a simple transaction-based summary.
+`GET /funds/{fund_id}/total-value` returns a transaction-based summary.
 
 - `include_pending=false` or omitted:
   - `total_value` = sum of all `completed` transactions for that fund

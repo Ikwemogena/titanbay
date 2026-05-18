@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -151,6 +152,27 @@ func TestPostgresCriticalFlow(t *testing.T) {
 	if reversed.Status != api.TxReversed {
 		t.Fatalf("expected reversed, got %s", reversed.Status)
 	}
+	if reversed.CalculatedFees != api.Decimal("25000.00") {
+		t.Fatalf("expected calculated fees to remain on non-refund reverse, got %s", reversed.CalculatedFees)
+	}
+
+	refundTx, err := repo.ProcessTransaction(ctx, api.ProcessTransactionInput{
+		FundID:            fund.ID,
+		Amount:            api.Decimal("500000.00"),
+		FeePercentage:     api.Decimal("2.50"),
+		AutoCalculateFees: true,
+		BypassValidation:  false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refunded, err := repo.ReverseTransaction(ctx, refundTx.TransactionID, api.ReverseTransactionInput{Reason: "refund requested", RefundFees: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refunded.CalculatedFees != api.Decimal("0.00") {
+		t.Fatalf("expected refunded fees to be zeroed, got %s", refunded.CalculatedFees)
+	}
 
 	if _, err := repo.GetFund(ctx, "00000000-0000-0000-0000-000000000000"); err == nil {
 		t.Fatal("expected not found for missing fund")
@@ -158,5 +180,22 @@ func TestPostgresCriticalFlow(t *testing.T) {
 
 	if _, err := repo.ListFundInvestments(ctx, fund.ID); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := repo.ListFundInvestments(ctx, "00000000-0000-0000-0000-000000000000"); err == nil {
+		t.Fatal("expected not found for missing fund investments")
+	}
+	if _, err := repo.CreateInvestment(ctx, "00000000-0000-0000-0000-000000000000", api.Investment{
+		InvestorID:     investor.ID,
+		AmountUSD:      api.Decimal("1000000.00"),
+		InvestmentDate: "2026-07-01",
+	}); !errors.Is(err, api.ErrNotFound) {
+		t.Fatal("expected not found for missing fund investment create")
+	}
+	if _, err := repo.CreateInvestment(ctx, fund.ID, api.Investment{
+		InvestorID:     "00000000-0000-0000-0000-000000000000",
+		AmountUSD:      api.Decimal("1000000.00"),
+		InvestmentDate: "2026-07-01",
+	}); !errors.Is(err, api.ErrNotFound) {
+		t.Fatal("expected not found for missing investor investment create")
 	}
 }

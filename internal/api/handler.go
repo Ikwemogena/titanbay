@@ -3,10 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "github.com/Ikwemogena/titanbay/docs"
 	httpSwagger "github.com/swaggo/http-swagger"
@@ -45,9 +49,37 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /investors", h.createInvestor)
 	mux.HandleFunc("GET /transactions", h.listTransactions)
 	mux.HandleFunc("POST /transactions/process", h.processTransaction)
-	mux.HandleFunc("/transactions/", h.reverseTransaction)
+	mux.HandleFunc("/transactions/", h.transactionsSubroutes)
 	mux.HandleFunc("POST /admin/recalculate-fees", h.recalculateFees)
 	return withJSON(mux)
+}
+
+func withLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		lrw := &loggingResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(lrw, r)
+		log.Printf("%s %s %d %s", r.Method, r.URL.Path, lrw.status, time.Since(start).Round(time.Millisecond))
+	})
+}
+
+type loggingResponseWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *loggingResponseWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (h *Handler) transactionsSubroutes(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/transactions/")
+	if strings.HasSuffix(path, "/reverse") && r.Method == http.MethodPut {
+		h.reverseTransaction(w, r)
+		return
+	}
+	http.NotFound(w, r)
 }
 
 func (h *Handler) fundsSubroutes(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +123,16 @@ func (h *Handler) fundsSubroutes(w http.ResponseWriter, r *http.Request) {
 func decodeJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if tok, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("unexpected trailing data after JSON object: %v", tok)
+		}
+		return err
+	}
+	return nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -103,20 +144,23 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"error": code, "message": message})
 }
 
-func mustQueryBool(r *http.Request, key string) bool {
+func mustQueryBool(r *http.Request, key string) (bool, error) {
 	v := strings.TrimSpace(r.URL.Query().Get(key))
 	if v == "" {
-		return false
+		return false, nil
 	}
-	b, _ := strconv.ParseBool(v)
-	return b
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, err
+	}
+	return b, nil
 }
 
 func withJSON(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return withLogging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		next.ServeHTTP(w, r)
-	})
+	}))
 }
 
 // listFunds godoc
@@ -128,7 +172,8 @@ func withJSON(next http.Handler) http.Handler {
 func (h *Handler) listFunds(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.ListFunds(r.Context())
 	if err != nil {
-		writeError(w, 500, "internal_error", err.Error())
+		log.Printf("listFunds failed: %v", err)
+		writeError(w, 500, "internal_error", "internal server error")
 		return
 	}
 	writeJSON(w, 200, out)
@@ -215,7 +260,8 @@ func (h *Handler) getFund(w http.ResponseWriter, r *http.Request, id string) {
 func (h *Handler) listInvestors(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.ListInvestors(r.Context())
 	if err != nil {
-		writeError(w, 500, "internal_error", err.Error())
+		log.Printf("listInvestors failed: %v", err)
+		writeError(w, 500, "internal_error", "internal server error")
 		return
 	}
 	writeJSON(w, 200, out)
@@ -336,7 +382,8 @@ func (h *Handler) processTransaction(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) listTransactions(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.ListTransactions(r.Context())
 	if err != nil {
-		writeError(w, 500, "internal_error", err.Error())
+		log.Printf("listTransactions failed: %v", err)
+		writeError(w, 500, "internal_error", "internal server error")
 		return
 	}
 	writeJSON(w, 200, out)
@@ -364,6 +411,10 @@ func (h *Handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "bad_request", err.Error())
 		return
 	}
+	if strings.TrimSpace(in.Reason) == "" {
+		writeError(w, 400, "validation_error", "reason is required")
+		return
+	}
 	out, err := h.svc.ReverseTransaction(r.Context(), id, in)
 	if err != nil {
 		if err == ErrNotFound {
@@ -386,10 +437,15 @@ func (h *Handler) reverseTransaction(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} TotalValueResponse
 // @Router /funds/{fund_id}/total-value [get]
 func (h *Handler) fundTotalValue(w http.ResponseWriter, r *http.Request, fundID string) {
-	includePending := mustQueryBool(r, "include_pending")
+	includePending, err := mustQueryBool(r, "include_pending")
+	if err != nil {
+		writeError(w, 400, "validation_error", "invalid include_pending")
+		return
+	}
 	out, err := h.svc.FundTotalValue(r.Context(), fundID, includePending)
 	if err != nil {
-		writeError(w, 500, "internal_error", err.Error())
+		log.Printf("fundTotalValue failed: fund_id=%s err=%v", fundID, err)
+		writeError(w, 500, "internal_error", "internal server error")
 		return
 	}
 	writeJSON(w, 200, out)
@@ -416,7 +472,8 @@ func (h *Handler) recalculateFees(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.svc.RecalculateFees(r.Context(), in.FundID, in.NewFeePercentage, in.ApplyRetroactively)
 	if err != nil {
-		writeError(w, 500, "internal_error", err.Error())
+		log.Printf("recalculateFees failed: fund_id=%s err=%v", in.FundID, err)
+		writeError(w, 500, "internal_error", "internal server error")
 		return
 	}
 	writeJSON(w, 200, out)

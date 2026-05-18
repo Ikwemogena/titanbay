@@ -83,7 +83,7 @@ func (s *Service) RecalculateFees(ctx context.Context, id, fee string, apply boo
 	}
 	var totalAdditional Decimal
 	for _, tx := range txs {
-		if tx.Status == TxCompleted || (apply && tx.Status == TxPending) {
+		if shouldRecalculateFee(tx.Status, apply) {
 			newDelta := feeDelta(tx.Amount, fee, tx.FeePercentage.String())
 			totalAdditional = addDecimal(totalAdditional, newDelta)
 		}
@@ -93,6 +93,13 @@ func (s *Service) RecalculateFees(ctx context.Context, id, fee string, apply boo
 		return RecalculateFeesResponse{}, err
 	}
 	return RecalculateFeesResponse{UpdatedTransactions: updated, TotalAdditionalFees: totalAdditional}, nil
+}
+
+func shouldRecalculateFee(status TxStatus, apply bool) bool {
+	if apply {
+		return status == TxCompleted || status == TxPending
+	}
+	return status == TxPending
 }
 
 func addDecimal(a, b Decimal) Decimal {
